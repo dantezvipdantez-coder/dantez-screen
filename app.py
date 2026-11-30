@@ -763,14 +763,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p=urlparse(self.path)
-        if not p.path.startswith("/invite/") and not self.require_admin():
+        if not (p.path.startswith("/invite/") or p.path.startswith("/share/")) and not self.require_admin():
             return
         if p.path=="/operator":
             try:
                 with open(os.path.expanduser(
                     "~/dantez_data/webrtc/operator.html"
                 ), encoding="utf-8") as f:
-                    return self.send(f.read())
+                    return self.send(f.read().replace("__SIGNAL_URL__", json.dumps(os.environ.get("DANTEZ_SIGNAL_URL", ""))))
             except OSError:
                 return self.send(
                     "Страница оператора не найдена.",
@@ -779,6 +779,17 @@ class Handler(BaseHTTPRequestHandler):
 
         if p.path=="/":
             return self.send(HTML)
+        if p.path.startswith("/share/"):
+            token = p.path.split("/")[-1]
+            item = get_invitation(token)
+            if not item or item.get("kind") != "remote" or not item.get("screen_consent_at"):
+                return self.send("Демонстрация недоступна: требуется действующее приглашение и отдельное согласие.", status=403)
+            try:
+                with open(os.path.expanduser("~/dantez_data/webrtc/guest.html"), encoding="utf-8") as f:
+                    page = f.read().replace("__SIGNAL_URL__", json.dumps(os.environ.get("DANTEZ_SIGNAL_URL", "")))
+                return self.send(page)
+            except OSError:
+                return self.send("Страница демонстрации не найдена.", status=404)
         if p.path.startswith("/invite/"):
             return self.send(page_invite(p.path.split("/")[-1]))
         if p.path.startswith("/api/remote-status/"):
