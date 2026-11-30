@@ -5,61 +5,73 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DANTEZ — Operator</title>
 <style>
-body{margin:0;background:#101114;color:#eee;font:16px Arial;padding:20px}
-main{max-width:800px;margin:auto}
-h2{letter-spacing:2px}
+*{box-sizing:border-box}body{margin:0;background:#101114;color:#eee;font:16px Arial;padding:20px}
+main{max-width:800px;margin:auto}h2{letter-spacing:2px;color:#d7ff00}
 video{width:100%;background:#000;border-radius:12px;min-height:220px}
-button{background:#b7a078;color:#111;border:0;padding:13px 20px;border-radius:8px}
-p{color:#aaa}
+button,input{width:100%;background:#b7a078;color:#111;border:0;padding:13px 14px;border-radius:8px;margin:6px 0}
+input{background:#222;color:#fff;border:1px solid #777}p{color:#aaa;line-height:1.5}
+#status{padding:12px;background:#08090b;border-left:2px solid #b7a078;overflow-wrap:anywhere}
 </style>
 </head>
-<body>
-<main>
+<body><main>
 <h2>DANTEZ CYBER CORE</h2>
-<p>OPERATOR CONSOLE</p>
-<p>Режим: только просмотр. Камера и микрофон оператора не используются.</p>
+<p>OPERATOR CONSOLE — режим только просмотра. Камера и микрофон оператора не используются.</p>
+<label for="session">Токен приглашения (из ссылки /invite/…)</label>
+<input id="session" autocomplete="off" placeholder="Вставьте 32-значный токен приглашения">
 <video id="screen" autoplay playsinline controls></video>
-<p id="status">Ожидание подключения оператора</p>
-<button id="connect">Получить временный доступ</button>
-<button onclick="stopView()">Завершить просмотр</button>
+<p id="status">Сначала введите токен приглашения и нажмите «Подключиться».</p>
+<button id="connect">ПОДКЛЮЧИТЬСЯ К СЕССИИ</button>
+<button id="stop" disabled>ЗАВЕРШИТЬ ПРОСМОТР</button>
 </main>
 <script>
-const video=document.getElementById('screen');
-const status=document.getElementById('status');
-const connectButton=document.getElementById('connect');
-let operatorToken=null;
-
-connectButton.addEventListener('click', async () => {
-  connectButton.disabled=true;
-  status.textContent='Проверка авторизации...';
-  try {
-    const response=await fetch('/api/operator-session',{
-      method:'POST',
-      credentials:'same-origin'
-    });
-    if(!response.ok) throw new Error('HTTP '+response.status);
-    const data=await response.json();
-    if(!data.token) throw new Error('Токен не получен');
-    operatorToken=data.token;
-    status.textContent='Временный доступ получен. Срок действия: 10 минут.';
-  } catch(error) {
-    operatorToken=null;
-    status.textContent='Ошибка авторизации: '+error.message;
-  } finally {
-    connectButton.disabled=false;
-  }
+const SIGNAL_URL=__SIGNAL_URL__;
+const video=document.getElementById('screen'),status=document.getElementById('status');
+const connectButton=document.getElementById('connect'),stopButton=document.getElementById('stop');
+let operatorToken=null,ws=null,pc=null,session='';
+function setStatus(s){status.textContent=s}
+function send(type,data){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,data}))}
+async function stopView(message='Просмотр завершён.'){
+ try{send('hangup',{})}catch(e){}
+ if(ws){try{ws.close()}catch(e){}ws=null}
+ if(pc){try{pc.close()}catch(e){}pc=null}
+ video.srcObject=null;connectButton.disabled=false;stopButton.disabled=true;
+ setStatus(message);
+}
+function setupPeer(){
+ pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+ pc.ontrack=e=>{video.srcObject=e.streams[0];setStatus('Трансляция экрана подключена. Просмотр активен.')};
+ pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate)};
+ pc.onconnectionstatechange=()=>{if(pc&&['failed','disconnected','closed'].includes(pc.connectionState))stopView('Соединение завершено.')};
+}
+connectButton.addEventListener('click',async()=>{
+ session=document.getElementById('session').value.trim();
+ if(!/^[a-f0-9]{32}$/i.test(session)){setStatus('Проверьте токен приглашения: ожидается 32 символа.');return}
+ if(!SIGNAL_URL||!/^wss:\/\//i.test(SIGNAL_URL)){setStatus('Не настроен защищённый WSS-адрес сигнализации.');return}
+ connectButton.disabled=true;setStatus('Получение временного доступа оператора…');
+ try{
+  const response=await fetch('/api/operator-session',{method:'POST',credentials:'same-origin'});
+  if(!response.ok)throw new Error('HTTP '+response.status+' при получении временного доступа');
+  const data=await response.json();operatorToken=data.token;
+  setupPeer();
+  ws=new WebSocket(SIGNAL_URL);
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(new Error('Тайм-аут подключения к сигнализации')),10000);
+   ws.onopen=()=>{clearTimeout(timer);ws.send(JSON.stringify({session,role:'operator',operator_token:operatorToken}));resolve()};
+   ws.onerror=()=>{clearTimeout(timer);reject(new Error('Не удалось подключиться к сигнализации'))};
+  });
+  ws.onmessage=async event=>{
+   let msg;try{msg=JSON.parse(event.data)}catch(e){return}
+   if(msg.type==='peer_connected'){
+    const offer=await pc.createOffer();await pc.setLocalDescription(offer);send('offer',pc.localDescription);
+    setStatus('Приглашённое устройство подключено. Ожидание видеопотока…');
+   }else if(msg.type==='answer'){
+    await pc.setRemoteDescription(msg.data);setStatus('Ответ получен. Установка видеосоединения…');
+   }else if(msg.type==='ice'&&msg.data){try{await pc.addIceCandidate(msg.data)}catch(e){}}
+   else if(msg.type==='hangup'||msg.type==='peer_disconnected')stopView('Удалённое устройство отключилось.');
+  };
+  ws.onclose=()=>{if(pc)stopView('Связь с сервером завершена.')};
+  stopButton.disabled=false;setStatus('Ожидание подключения пользователя и его разрешения на демонстрацию экрана…');
+ }catch(error){await stopView('Ошибка подключения: '+error.message)}
 });
-function showStream(stream){
-  video.srcObject=stream;
-  status.textContent='Трансляция подключена';
-}
-function stopView(){
-  if(video.srcObject){
-    video.srcObject.getTracks().forEach(t=>t.stop());
-    video.srcObject=null;
-  }
-  status.textContent='Просмотр завершён';
-}
-</script>
-</body>
-</html>
+stopButton.addEventListener('click',()=>stopView());
+</script></body></html>
