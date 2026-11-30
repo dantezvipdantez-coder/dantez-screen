@@ -1,6 +1,8 @@
 name: Build Android APK
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main, android-screen-share]
     paths:
