@@ -710,7 +710,7 @@ document.getElementById('screenGo').onclick=async()=>{
  try{
   let r=await fetch('/api/screen-consent/'+"""+token_js+""",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({consent:true})});
   let d=await r.json();
-  out.textContent=r.ok?'Отдельное согласие зарегистрировано. Трансляция не запущена. Для неё требуется системное разрешение Android.':(d.error||'Ошибка');
+  out.innerHTML=r.ok?'Отдельное согласие зарегистрировано. <a href="/share/'+"""+token_js+"""+'">Открыть страницу демонстрации</a>. Запуск произойдёт только после вашего нажатия и системного разрешения Android.':(d.error||'Ошибка');
  }catch(e){out.textContent='Ошибка связи: '+e.message}
 };
 """
