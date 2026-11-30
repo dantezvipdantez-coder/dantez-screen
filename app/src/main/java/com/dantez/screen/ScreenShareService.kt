@@ -41,6 +41,7 @@ class ScreenShareService : Service() {
     private var textureHelper: SurfaceTextureHelper? = null
     private var token = ""
     private val queuedIce = mutableListOf<IceCandidate>()
+    private val pendingSignals = mutableListOf<Pair<String, JSONObject>>()
     private var remoteDescriptionSet = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -176,6 +177,12 @@ class ScreenShareService : Service() {
         socket = client!!.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send(JSONObject().put("session", token).put("role", "guest").toString())
+                synchronized(pendingSignals) {
+                    pendingSignals.forEach { (type, data) ->
+                        webSocket.send(JSONObject().put("type", type).put("data", data).toString())
+                    }
+                    pendingSignals.clear()
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -248,7 +255,11 @@ class ScreenShareService : Service() {
     }
 
     private fun sendSignal(type: String, data: JSONObject) {
-        socket?.send(JSONObject().put("type", type).put("data", data).toString())
+        synchronized(pendingSignals) {
+            val ws = socket
+            val payload = JSONObject().put("type", type).put("data", data).toString()
+            if (ws == null || !ws.send(payload)) pendingSignals.add(type to data)
+        }
     }
 
     override fun onDestroy() {
