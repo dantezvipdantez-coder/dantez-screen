@@ -27,7 +27,7 @@ const SIGNAL_URL = __SIGNAL_URL__;
 const statusEl=document.getElementById('status');
 const startBtn=document.getElementById('start');
 const stopBtn=document.getElementById('stop');
-let stream=null, pc=null, ws=null, stopped=false;
+let stream=null, pc=null, ws=null, stopped=false, pendingIce=[];
 function status(s){statusEl.textContent=s}
 function send(type,data){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,data}))}
 async function stopShare(message='Демонстрация остановлена.'){
@@ -59,9 +59,10 @@ async function connectSignal(){
   let msg;try{msg=JSON.parse(event.data)}catch(e){return}
   if(msg.type==='offer'){
    await pc.setRemoteDescription(msg.data);
+   for(const candidate of pendingIce.splice(0)){try{await pc.addIceCandidate(candidate)}catch(e){}}
    const answer=await pc.createAnswer();await pc.setLocalDescription(answer);send('answer',pc.localDescription);
    status('Оператор подключается. Демонстрация активна.');
-  }else if(msg.type==='ice'&&msg.data){try{await pc.addIceCandidate(msg.data)}catch(e){}}
+  }else if(msg.type==='ice'&&msg.data){if(pc.remoteDescription){try{await pc.addIceCandidate(msg.data)}catch(e){}}else pendingIce.push(msg.data)}
   else if(msg.type==='hangup'||msg.type==='peer_disconnected')stopShare('Оператор отключился. Демонстрация остановлена.');
  };
  ws.onclose=()=>{if(!stopped)stopShare('Связь с сервером завершена.')};
