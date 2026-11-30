@@ -146,12 +146,16 @@ class ScreenShareService : Service() {
         peer = factory!!.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState) {}
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                android.util.Log.d("DANTEZ_WEBRTC", "ICE CONNECTION: $state")
                 if (state == PeerConnection.IceConnectionState.FAILED ||
                     state == PeerConnection.IceConnectionState.CLOSED) stopSelf()
             }
             override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                android.util.Log.d("DANTEZ_WEBRTC", "ICE GATHERING: $state")
+            }
             override fun onIceCandidate(candidate: IceCandidate) {
+                android.util.Log.d("DANTEZ_WEBRTC", "ICE CANDIDATE: ${candidate.sdp}")
                 val data = JSONObject()
                     .put("sdpMid", candidate.sdpMid)
                     .put("sdpMLineIndex", candidate.sdpMLineIndex)
