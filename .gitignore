@@ -1,0 +1,8 @@
+.env
+*.env
+secrets.env
+.dantez_admin_password
+__pycache__/
+*.pyc
+dantez_data/*.json
+dantez_data/webrtc/*.json

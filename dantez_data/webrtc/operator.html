@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DANTEZ — Operator</title>
+<style>
+body{margin:0;background:#101114;color:#eee;font:16px Arial;padding:20px}
+main{max-width:800px;margin:auto}
+h2{letter-spacing:2px}
+video{width:100%;background:#000;border-radius:12px;min-height:220px}
+button{background:#b7a078;color:#111;border:0;padding:13px 20px;border-radius:8px}
+p{color:#aaa}
+</style>
+</head>
+<body>
+<main>
+<h2>DANTEZ CYBER CORE</h2>
+<p>OPERATOR CONSOLE</p>
+<p>Режим: только просмотр. Камера и микрофон оператора не используются.</p>
+<video id="screen" autoplay playsinline controls></video>
+<p id="status">Ожидание подключения оператора</p>
+<button id="connect">Получить временный доступ</button>
+<button onclick="stopView()">Завершить просмотр</button>
+</main>
+<script>
+const video=document.getElementById('screen');
+const status=document.getElementById('status');
+const connectButton=document.getElementById('connect');
+let operatorToken=null;
+
+connectButton.addEventListener('click', async () => {
+  connectButton.disabled=true;
+  status.textContent='Проверка авторизации...';
+  try {
+    const response=await fetch('/api/operator-session',{
+      method:'POST',
+      credentials:'same-origin'
+    });
+    if(!response.ok) throw new Error('HTTP '+response.status);
+    const data=await response.json();
+    if(!data.token) throw new Error('Токен не получен');
+    operatorToken=data.token;
+    status.textContent='Временный доступ получен. Срок действия: 10 минут.';
+  } catch(error) {
+    operatorToken=null;
+    status.textContent='Ошибка авторизации: '+error.message;
+  } finally {
+    connectButton.disabled=false;
+  }
+});
+function showStream(stream){
+  video.srcObject=stream;
+  status.textContent='Трансляция подключена';
+}
+function stopView(){
+  if(video.srcObject){
+    video.srcObject.getTracks().forEach(t=>t.stop());
+    video.srcObject=null;
+  }
+  status.textContent='Просмотр завершён';
+}
+</script>
+</body>
+</html>
