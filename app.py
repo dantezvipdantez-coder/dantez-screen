@@ -371,6 +371,8 @@ a{color:var(--y)}
 footer{text-align:center;padding:25px;color:#50734b;font-size:10px}
 .toggle{display:flex;align-items:center;gap:9px;font-size:11px;color:var(--muted)}
 .toggle input{width:auto}
+#remoteOperator{display:block;width:100%;height:680px;border:1px solid var(--g);border-radius:8px;background:#050805}
+@media(max-width:600px){#remoteOperator{height:620px}}
 @media(min-width:650px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -430,6 +432,12 @@ footer{text-align:center;padding:25px;color:#50734b;font-size:10px}
   <input id="remotebutton" placeholder="Название кнопки" value="Подтвердить подключение">
   <button onclick="createInvite('remote')">СОЗДАТЬ ССЫЛКУ ПОДДЕРЖКИ</button>
   <div class="result" id="remoteout"></div>
+ </section>
+
+ <section class="panel" id="remoteViewer" style="display:none">
+  <h2>05 // LIVE SCREEN VIEW</h2>
+  <p class="small" id="remoteViewerStatus">Ожидание отдельного согласия на демонстрацию экрана…</p>
+  <iframe id="remoteOperator" title="Операторская панель" allow="autoplay; encrypted-media" referrerpolicy="same-origin"></iframe>
  </section>
 
  <section class="panel" id="network">
@@ -611,23 +619,33 @@ async function createInvite(kind){
    let status=document.createElement('p');
    let info=document.createElement('small');
    status.textContent='Статус: Ожидает подтверждения';
-   info.textContent='Ожидание первой проверки...';
+   info.textContent='Ожидание согласия пользователя…';
    el.appendChild(status);
    el.appendChild(info);
-   let attempts=0;
+   let attempts=0, opened=false;
    async function checkStatus(){
      attempts++;
      try{
-       let q=await fetch('/api/remote-status/'+d.token);
+       let q=await fetch('/api/remote-status/'+d.token,{credentials:'same-origin'});
        if(!q.ok) throw new Error('HTTP '+q.status);
        let v=await q.json();
        status.textContent='Статус: '+(v.status||'Неизвестно');
-       info.textContent='Последняя проверка: '+new Date().toLocaleTimeString();
-       if(v.status!=='Ожидает подтверждения') return;
+       info.textContent='Проверено: '+new Date().toLocaleTimeString();
+       if(v.screen_consent && !opened){
+         opened=true;
+         const panel=$('remoteViewer');
+         const frame=$('remoteOperator');
+         panel.style.display='block';
+         $('remoteViewerStatus').textContent='Согласие получено. Оператор подключается; запуск трансляции на устройстве пользователя всё ещё требует его действия и разрешения Android.';
+         frame.src='/operator?session='+encodeURIComponent(d.token);
+         panel.scrollIntoView({behavior:'smooth',block:'start'});
+         return;
+       }
+       if(v.status==='Истекло') return;
      }catch(e){
-       info.textContent='Ошибка связи: '+e.message+'. Повторная проверка...';
+       info.textContent='Ошибка связи: '+e.message+'. Повторная проверка…';
      }
-     if(attempts<120) setTimeout(checkStatus,2000);
+     if(attempts<720) setTimeout(checkStatus,2000);
      else info.textContent+=' Проверка остановлена по тайм-ауту.';
    }
    checkStatus();
@@ -770,7 +788,26 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.expanduser(
                     "~/dantez_data/webrtc/operator.html"
                 ), encoding="utf-8") as f:
-                    return self.send(f.read().replace("__SIGNAL_URL__", json.dumps(os.environ.get("DANTEZ_SIGNAL_URL", ""))))
+                    page = f.read().replace(
+                        "__SIGNAL_URL__",
+                        json.dumps(os.environ.get("DANTEZ_SIGNAL_URL", ""))
+                    )
+                    auto_connect = """
+<script>
+window.addEventListener('load', () => {
+  const token = new URLSearchParams(location.search).get('session') || '';
+  if (!/^[a-f0-9]{32}$/i.test(token)) return;
+  const field = document.getElementById('session');
+  const button = document.getElementById('connect');
+  if (field && button) {
+    field.value = token;
+    button.click();
+  }
+});
+</script>
+"""
+                    page = page.replace("</body>", auto_connect + "</body>")
+                    return self.send(page)
             except OSError:
                 return self.send(
                     "Страница оператора не найдена.",
@@ -797,7 +834,7 @@ class Handler(BaseHTTPRequestHandler):
             item=get_invitation(token)
             if not item or item.get("kind")!="remote":
                 return self.send('{"error":"Приглашение не найдено"}',"application/json",404)
-            return self.send(json.dumps({"status":item.get("status","Ожидает подтверждения")},ensure_ascii=False),"application/json")
+            return self.send(json.dumps({"status":item.get("status","Ожидает подтверждения"),"screen_consent":bool(item.get("screen_consent_at"))},ensure_ascii=False),"application/json")
         if p.path=="/api/status":
             import shutil
             data={"платформа":platform.platform(),"Python":platform.python_version(),
