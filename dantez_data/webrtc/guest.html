@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#030604">
+<title>DANTEZ — Демонстрация экрана</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:22px;background:#030604;color:#e1ffe0;font:16px monospace}
+main{max-width:720px;margin:auto;border:1px solid #39ff14;border-radius:14px;padding:20px;background:#08110a}
+h1{color:#39ff14;font-size:20px}p{line-height:1.55;color:#b9cdb5}
+button{width:100%;padding:14px;margin:8px 0;border:1px solid #39ff14;border-radius:8px;background:#163b12;color:#d7ff00;font-weight:bold}
+button:disabled{opacity:.5}#status{padding:12px;background:#020603;border-left:2px solid #39ff14;overflow-wrap:anywhere}
+</style>
+</head>
+<body><main>
+<h1>DANTEZ — ДЕМОНСТРАЦИЯ ЭКРАНА</h1>
+<p>Вы собираетесь передать изображение экрана оператору технической поддержки. Передача начнётся только после нажатия кнопки и подтверждения в системном окне Android/браузера.</p>
+<p><b>Важно:</b> не показывайте пароли, банковские данные, личные переписки и другую конфиденциальную информацию. Камера и микрофон не запрашиваются. Вы можете остановить трансляцию в любой момент системной кнопкой «Остановить» или кнопкой ниже.</p>
+<button id="start">НАЧАТЬ ДЕМОНСТРАЦИЮ ЭКРАНА</button>
+<button id="stop" disabled>ОСТАНОВИТЬ ДЕМОНСТРАЦИЮ</button>
+<div id="status">Ожидание вашего действия.</div>
+</main>
+<script>
+const SESSION = location.pathname.split('/').pop();
+const SIGNAL_URL = __SIGNAL_URL__;
+const statusEl=document.getElementById('status');
+const startBtn=document.getElementById('start');
+const stopBtn=document.getElementById('stop');
+let stream=null, pc=null, ws=null, stopped=false;
+function status(s){statusEl.textContent=s}
+function send(type,data){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,data}))}
+async function stopShare(message='Демонстрация остановлена.'){
+ stopped=true;
+ try{send('hangup',{})}catch(e){}
+ if(ws){try{ws.close()}catch(e){} ws=null}
+ if(pc){try{pc.close()}catch(e){} pc=null}
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ startBtn.disabled=false;stopBtn.disabled=true;status(message);
+}
+function setupPeer(){
+ pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+ stream.getTracks().forEach(track=>pc.addTrack(track,stream));
+ pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate)};
+ pc.onconnectionstatechange=()=>{
+  if(pc&&['failed','disconnected','closed'].includes(pc.connectionState))stopShare('Соединение завершено.');
+ };
+}
+async function connectSignal(){
+ if(!SIGNAL_URL)throw new Error('Не настроен защищённый WSS-адрес сигнализации.');
+ if(!/^wss:\/\//i.test(SIGNAL_URL))throw new Error('Сигнализация должна использовать WSS.');
+ ws=new WebSocket(SIGNAL_URL);
+ await new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(new Error('Тайм-аут подключения к сигнализации')),10000);
+  ws.onopen=()=>{clearTimeout(timer);ws.send(JSON.stringify({session:SESSION,role:'guest'}));resolve()};
+  ws.onerror=()=>{clearTimeout(timer);reject(new Error('Не удалось подключиться к сигнализации'))};
+ });
+ ws.onmessage=async event=>{
+  let msg;try{msg=JSON.parse(event.data)}catch(e){return}
+  if(msg.type==='offer'){
+   await pc.setRemoteDescription(msg.data);
+   const answer=await pc.createAnswer();await pc.setLocalDescription(answer);send('answer',pc.localDescription);
+   status('Оператор подключается. Демонстрация активна.');
+  }else if(msg.type==='ice'&&msg.data){try{await pc.addIceCandidate(msg.data)}catch(e){}}
+  else if(msg.type==='hangup'||msg.type==='peer_disconnected')stopShare('Оператор отключился. Демонстрация остановлена.');
+ };
+ ws.onclose=()=>{if(!stopped)stopShare('Связь с сервером завершена.')};
+}
+startBtn.addEventListener('click',async()=>{
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){status('Этот браузер не поддерживает демонстрацию экрана. Откройте ссылку в актуальном Chrome на Android или используйте совместимый компьютер.');return}
+ if(!SIGNAL_URL){status('Администратор ещё не настроил защищённый WSS-адрес. Передача не начата.');return}
+ startBtn.disabled=true;stopped=false;status('Ожидается системное разрешение на демонстрацию экрана…');
+ try{
+  stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+  stream.getVideoTracks()[0].addEventListener('ended',()=>stopShare('Демонстрация остановлена системным интерфейсом.'));
+  setupPeer();
+  await connectSignal();
+  stopBtn.disabled=false;
+  status('Экран передаётся только после системного разрешения. Ожидание оператора…');
+ }catch(error){
+  await stopShare('Передача не начата или разрешение отклонено: '+error.message);
+ }
+});
+stopBtn.addEventListener('click',()=>stopShare());
+</script></body></html>
