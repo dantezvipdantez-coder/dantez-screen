@@ -108,8 +108,11 @@ async def handler(ws):
             "role": role
         }))
         peer_role = "guest" if role == "operator" else "operator"
-        if peer_role in room:
-            await ws.send(json.dumps({"type": "peer_connected"}))
+        peer = room.get(peer_role)
+        if peer:
+            notice = json.dumps({"type": "peer_connected"})
+            await ws.send(notice)
+            await peer.send(notice)
 
         async for raw in ws:
             if len(raw) > 16384:
