@@ -27,7 +27,7 @@ input{background:#222;color:#fff;border:1px solid #777}p{color:#aaa;line-height:
 const SIGNAL_URL=__SIGNAL_URL__;
 const video=document.getElementById('screen'),status=document.getElementById('status');
 const connectButton=document.getElementById('connect'),stopButton=document.getElementById('stop');
-let operatorToken=null,ws=null,pc=null,session='';
+let operatorToken=null,ws=null,pc=null,session='',pendingIce=[];
 function setStatus(s){status.textContent=s}
 function send(type,data){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type,data}))}
 async function stopView(message='Просмотр завершён.'){
@@ -65,8 +65,8 @@ connectButton.addEventListener('click',async()=>{
     const offer=await pc.createOffer();await pc.setLocalDescription(offer);send('offer',pc.localDescription);
     setStatus('Приглашённое устройство подключено. Ожидание видеопотока…');
    }else if(msg.type==='answer'){
-    await pc.setRemoteDescription(msg.data);setStatus('Ответ получен. Установка видеосоединения…');
-   }else if(msg.type==='ice'&&msg.data){try{await pc.addIceCandidate(msg.data)}catch(e){}}
+    await pc.setRemoteDescription(msg.data);for(const candidate of pendingIce.splice(0)){try{await pc.addIceCandidate(candidate)}catch(e){}}setStatus('Ответ получен. Установка видеосоединения…');
+   }else if(msg.type==='ice'&&msg.data){if(pc.remoteDescription){try{await pc.addIceCandidate(msg.data)}catch(e){}}else pendingIce.push(msg.data)}
    else if(msg.type==='hangup'||msg.type==='peer_disconnected')stopView('Удалённое устройство отключилось.');
   };
   ws.onclose=()=>{if(pc)stopView('Связь с сервером завершена.')};
